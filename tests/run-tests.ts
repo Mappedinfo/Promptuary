@@ -1,5 +1,6 @@
 import "./annotation.test";
 import "./diff.test";
+import "./nodeApi.test";
 import { runTests } from "./test-harness";
 
 async function main(): Promise<void> {

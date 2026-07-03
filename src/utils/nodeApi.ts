@@ -10,11 +10,59 @@
  * All Node.js access in this plugin should go through this module.
  */
 
-/** Type-safe wrapper around window.require for Node.js builtins. */
-// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-require-imports -- window.require is the only way to access Node.js builtins in Obsidian's renderer process
-const nodeRequire = (window as unknown as { require?: NodeRequire }).require ?? require;
+type ChildProcessModule = typeof import("child_process");
 
-export const { execSync, exec } = nodeRequire("child_process") as typeof import("child_process");
-export const fs = nodeRequire("fs") as typeof import("fs");
-export const os = nodeRequire("os") as typeof import("os");
-export const nodePath = nodeRequire("path") as typeof import("path");
+let cachedRequire: NodeRequire | null = null;
+let cachedChildProcess: ChildProcessModule | null = null;
+
+function getNodeRequire(): NodeRequire {
+	if (cachedRequire) return cachedRequire;
+
+	const win = typeof window === "undefined"
+		? undefined
+		: window as unknown as { require?: NodeRequire };
+	const maybeRequire = win?.require ?? (typeof require === "undefined" ? undefined : require);
+	if (!maybeRequire) {
+		throw new Error("Node.js APIs are only available in Obsidian desktop.");
+	}
+
+	cachedRequire = maybeRequire;
+	return cachedRequire;
+}
+
+function loadNodeModule<T extends object>(moduleName: string): T {
+	return getNodeRequire()(moduleName) as T;
+}
+
+function childProcess(): ChildProcessModule {
+	if (!cachedChildProcess) {
+		cachedChildProcess = loadNodeModule<ChildProcessModule>("child_process");
+	}
+	return cachedChildProcess;
+}
+
+function lazyModule<T extends object>(moduleName: string): T {
+	let cached: T | null = null;
+
+	return new Proxy({} as T, {
+		get(_target, prop, receiver) {
+			if (!cached) cached = loadNodeModule<T>(moduleName);
+			const value = Reflect.get(cached, prop, receiver) as unknown;
+			return typeof value === "function" ? value.bind(cached) : value;
+		},
+		has(_target, prop) {
+			if (!cached) cached = loadNodeModule<T>(moduleName);
+			return prop in cached;
+		},
+	});
+}
+
+export const execSync = ((...args: unknown[]) =>
+	(childProcess().execSync as (...inner: unknown[]) => unknown)(...args)) as ChildProcessModule["execSync"];
+
+export const exec = ((...args: unknown[]) =>
+	(childProcess().exec as (...inner: unknown[]) => unknown)(...args)) as ChildProcessModule["exec"];
+
+export const fs = lazyModule<typeof import("fs")>("fs");
+export const os = lazyModule<typeof import("os")>("os");
+export const nodePath = lazyModule<typeof import("path")>("path");

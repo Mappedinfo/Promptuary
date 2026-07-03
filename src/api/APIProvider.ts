@@ -180,7 +180,6 @@ async function callGemini(
 ): Promise<APICallResult> {
 	const model = config.model || PROVIDER_DEFAULTS.gemini.model;
 	const endpoint = PROVIDER_DEFAULTS.gemini.endpoint.replace("{{model}}", model);
-	const url = `${endpoint}?key=${encodeURIComponent(config.apiKey)}`;
 
 	const body = JSON.stringify({
 		system_instruction: { parts: [{ text: req.systemPrompt }] },
@@ -190,9 +189,12 @@ async function callGemini(
 
 	try {
 		const res = await requestUrl({
-			url,
+			url: endpoint,
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				"x-goog-api-key": config.apiKey,
+			},
 			body,
 		});
 

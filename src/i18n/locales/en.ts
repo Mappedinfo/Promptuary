@@ -175,7 +175,7 @@ const en: Record<string, string> = {
   "settings.api.provider.deepseek": "DeepSeek",
   "settings.api.provider.custom": "Custom endpoint",
   "settings.api.key.name": "API Key",
-  "settings.api.key.desc": "The key is stored locally only and never sent to third parties",
+  "settings.api.key.desc": "Stored in Obsidian local plugin data, not the OS keychain; sent only to the selected provider when calling the API",
   "settings.api.key.placeholder": "sk-…",
   "settings.api.model.name": "Model",
   "settings.api.model.desc": "Leave empty to use the provider's default model",

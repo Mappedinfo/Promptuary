@@ -196,7 +196,7 @@ AI 执行修改后，插件展示逐行差异：
 | 设置 | 说明 | 默认值 |
 |------|------|--------|
 | Provider | Anthropic / OpenAI / DeepSeek / Gemini / 自定义 | Anthropic |
-| API Key | 仅保存在本地，不上传 | — |
+| API Key | 保存在 Obsidian 本地插件数据中，不是系统钥匙串；调用 API 时仅发送给所选 Provider | — |
 | 模型 | 留空使用默认值 | 按 Provider 不同 |
 | 自定义端点 URL | OpenAI 兼容格式（仅自定义模式） | — |
 | 最大输出 Token | API 调用的最大返回 Token 数 | 4096 |
@@ -277,7 +277,7 @@ vault/
 }
 ```
 
-API Key 仅保存在 Obsidian 本地插件数据（`this.saveData()`），不上传，不经过任何代理。
+API Key 保存在 Obsidian 本地插件数据（`this.saveData()`）中，不是系统钥匙串。Promptuary 不代理这些密钥；只有在执行或测试 API 调用时，密钥才会发送给所选 Provider。
 
 ---
 
