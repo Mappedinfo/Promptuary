@@ -198,7 +198,7 @@ Available template variables: `{{vaultPath}}` `{{instructionFile}}` `{{filePath}
 | Setting | Description | Default |
 |---------|-------------|---------|
 | Provider | Anthropic / OpenAI / DeepSeek / Gemini / Custom | Anthropic |
-| API Key | Stored locally only, never uploaded | — |
+| API Key | Stored in Obsidian local plugin data, not the OS keychain; sent only to the selected provider when calling the API | — |
 | Model | Leave empty for default | Varies by provider |
 | Custom endpoint URL | OpenAI-compatible format (Custom mode only) | — |
 | Max output tokens | Maximum tokens for API response | 4096 |
@@ -280,7 +280,7 @@ Annotation JSON structure (AnnotationFile):
 }
 ```
 
-API Keys are stored only in Obsidian's local plugin data (`this.saveData()`), never uploaded, never proxied.
+API Keys are stored in Obsidian's local plugin data (`this.saveData()`), not in the OS keychain. They are not proxied by Promptuary; they are sent only to the selected provider when you execute or test an API call.
 
 ---
 

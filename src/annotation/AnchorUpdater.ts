@@ -15,7 +15,14 @@
  * 5. Return updated annotation fields (or mark as drifted if unmappable).
  */
 
-import { Annotation } from "./AnnotationModel";
+import { Annotation, LocateResult } from "./AnnotationModel";
+import {
+  computeLineHint,
+  computeOccurrenceIndex,
+  extractContext,
+  fuzzyLocate,
+  locate,
+} from "./AnnotationLocator";
 
 export interface AnchorUpdate {
   id: string;
@@ -337,31 +344,6 @@ function mapOffset(points: MapPoint[], oldOffset: number): number {
   return point.newPos + delta;
 }
 
-/** Count newlines in a substring of text */
-function countLines(text: string, upTo: number): number {
-  let lines = 1;
-  const end = Math.min(upTo, text.length);
-  for (let i = 0; i < end; i++) {
-    if (text.charCodeAt(i) === 10) lines++;
-  }
-  return lines;
-}
-
-/** Compute occurrence index of a substring starting at a given offset */
-function computeOccIndex(text: string, needle: string, at: number): number {
-  if (!needle) return 0;
-  let count = 0;
-  let i = 0;
-  while (i <= at) {
-    const idx = text.indexOf(needle, i);
-    if (idx < 0 || idx > at) break;
-    if (idx === at) return count;
-    count++;
-    i = idx + Math.max(1, needle.length);
-  }
-  return count;
-}
-
 /**
  * Update annotation anchors based on a text transformation (oldText → newText).
  *
@@ -395,92 +377,102 @@ export function reanchorAnnotations(
       continue;
     }
 
-    // Find the annotation's position in oldText using locate
-    // We need to find where selectedText was in oldText.
-    // Since the annotation was created in oldText, we can search for it.
-    const _oldFrom = oldText.indexOf(ann.selectedText,
-      ann.lineHint > 0 ? Math.max(0, oldText.indexOf("\n", 0)) : 0);
-
-    // More robust: use the context to find the position
-    let foundFrom = -1;
-    let foundTo = -1;
-
-    // Try with full context first
-    if (ann.contextBefore && ann.contextAfter) {
-      const full = ann.contextBefore + ann.selectedText + ann.contextAfter;
-      const idx = oldText.indexOf(full);
-      if (idx >= 0) {
-        foundFrom = idx + ann.contextBefore.length;
-        foundTo = foundFrom + ann.selectedText.length;
-      }
-    }
-
-    // Fallback: just search for selectedText
-    if (foundFrom < 0) {
-      const idx = oldText.indexOf(ann.selectedText);
-      if (idx >= 0) {
-        foundFrom = idx;
-        foundTo = idx + ann.selectedText.length;
-      }
-    }
-
-    if (foundFrom < 0) {
-      // Can't even find the annotation in oldText — drifted
+    const oldLocation = locate(oldText, ann);
+    if (!hasRange(oldLocation)) {
       results.push({ id: ann.id, status: "drifted", patch: {} });
       continue;
     }
 
     // Step 4: Map old range to new range
-    const newFrom = mapOffset(map, foundFrom);
-    const newTo = mapOffset(map, foundTo);
-
-    // Validate: the mapped range must be reasonable
-    if (newTo <= newFrom || newTo > newText.length) {
-      results.push({ id: ann.id, status: "drifted", patch: {} });
+    const mappedFrom = mapOffset(map, oldLocation.from);
+    const mappedTo = mapOffset(map, oldLocation.to);
+    const mapped = buildUpdateFromRange(ann, newText, mappedFrom, mappedTo, contextSpan);
+    if (mapped && mapped.similarity !== undefined && mapped.similarity >= 0.3) {
+      results.push(mapped);
       continue;
     }
 
-    // Step 5: Extract new selectedText from newText
-    const newSelectedText = newText.slice(newFrom, newTo);
-
-    // Verify the new selectedText is similar to the old one
-    // If Agent only modified surrounding text, selectedText should be identical
-    // If Agent modified the selected region, it should be reasonably similar
-    const similarity = computeSimilarity(ann.selectedText, newSelectedText);
-
-    if (similarity < 0.3) {
-      // Too different — the mapped region doesn't correspond to the original annotation.
-      // For review annotations, the caller treats this as "the reviewed text was
-      // removed/replaced" and can delete the consumed review record.
-      results.push({ id: ann.id, status: "drifted", similarity, patch: {} });
+    // If the diff map lands inside a heavily edited block, fall back to the
+    // normal locator against the new document. This keeps occurrenceIndex and
+    // lineHint in play instead of drifting to the first repeated match.
+    const strictFallback = buildUpdateFromLocateResult(
+      ann,
+      newText,
+      locate(newText, ann),
+      contextSpan,
+    );
+    if (strictFallback?.status === "healed") {
+      results.push(strictFallback);
       continue;
     }
 
-    // Step 6: Extract new context
-    const ctxStart = Math.max(0, newFrom - contextSpan);
-    const ctxEnd = Math.min(newText.length, newTo + contextSpan);
-    const newContextBefore = newText.slice(ctxStart, newFrom);
-    const newContextAfter = newText.slice(newTo, ctxEnd);
-
-    // Step 7: Compute new lineHint and occurrenceIndex
-    const newLineHint = countLines(newText, newFrom);
-    const newOccIndex = computeOccIndex(newText, newSelectedText, newFrom);
+    const fuzzyFallback = buildUpdateFromLocateResult(
+      ann,
+      newText,
+      fuzzyLocate(newText, ann),
+      contextSpan,
+    );
+    if (fuzzyFallback?.status === "healed") {
+      results.push(fuzzyFallback);
+      continue;
+    }
 
     results.push({
       id: ann.id,
-      status: "healed",
-      similarity,
-      patch: {
-        selectedText: newSelectedText,
-        contextBefore: newContextBefore,
-        contextAfter: newContextAfter,
-        lineHint: newLineHint,
-        occurrenceIndex: newOccIndex,
-      },
+      status: "drifted",
+      similarity: mapped?.similarity,
+      patch: {},
     });
   }
 
   return results;
+}
+
+function hasRange(result: LocateResult): result is LocateResult & { from: number; to: number } {
+  return result.from !== undefined && result.to !== undefined && result.to > result.from;
+}
+
+function buildUpdateFromLocateResult(
+  ann: Annotation,
+  text: string,
+  result: LocateResult,
+  contextSpan: number,
+): AnchorUpdate | null {
+  if (!hasRange(result)) return null;
+  return buildUpdateFromRange(ann, text, result.from, result.to, contextSpan);
+}
+
+function buildUpdateFromRange(
+  ann: Annotation,
+  text: string,
+  from: number,
+  to: number,
+  contextSpan: number,
+): AnchorUpdate | null {
+  if (to <= from || from < 0 || to > text.length) return null;
+
+  const selectedText = text.slice(from, to);
+  const similarity = computeSimilarity(ann.selectedText, selectedText);
+  if (similarity < 0.3) return {
+    id: ann.id,
+    status: "drifted",
+    similarity,
+    patch: {},
+  };
+
+  const { contextBefore, contextAfter } = extractContext(text, from, to, contextSpan);
+  return {
+    id: ann.id,
+    status: "healed",
+    similarity,
+    patch: {
+      selectedText,
+      contextBefore,
+      contextAfter,
+      lineHint: computeLineHint(text, from),
+      occurrenceIndex: computeOccurrenceIndex(text, selectedText, from),
+    },
+  };
 }
 
 /**

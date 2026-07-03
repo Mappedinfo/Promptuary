@@ -192,7 +192,7 @@ const zhCN: Record<string, string> = {
   "settings.api.provider.deepseek": "DeepSeek",
   "settings.api.provider.custom": "自定义端点",
   "settings.api.key.name": "API Key",
-  "settings.api.key.desc": "密钥仅存储在本地，不会发送到第三方服务",
+  "settings.api.key.desc": "密钥保存在 Obsidian 本地插件数据中，不是系统钥匙串；调用 API 时仅发送给所选 Provider",
   "settings.api.key.placeholder": "sk-…",
   "settings.api.model.name": "模型",
   "settings.api.model.desc": "留空则使用 Provider 默认模型",

@@ -4,8 +4,14 @@ export interface DiffBlock {
 	index: number;
 	type: "added" | "removed" | "unchanged";
 	content: string;
+	lineEnding: "" | "\n" | "\r\n" | "\r";
 	oldLineNumber?: number; // for removed/unchanged lines
 	newLineNumber?: number; // for added/unchanged lines
+}
+
+interface LineToken {
+	content: string;
+	lineEnding: "" | "\n" | "\r\n" | "\r";
 }
 
 /**
@@ -20,18 +26,15 @@ export function computeDiff(original: string, modified: string): DiffBlock[] {
 	let index = 0;
 
 	for (const change of changes) {
-		const lines = (change.value || "").split("\n");
-		// Remove the trailing empty string if the value ends with \n
-		if (lines.length > 0 && lines[lines.length - 1] === "") {
-			lines.pop();
-		}
+		const lines = splitLinesPreservingEndings(change.value || "");
 
 		if (change.added) {
 			for (const line of lines) {
 				blocks.push({
 					index,
 					type: "added",
-					content: line,
+					content: line.content,
+					lineEnding: line.lineEnding,
 					newLineNumber: newLine++,
 				});
 				index++;
@@ -41,7 +44,8 @@ export function computeDiff(original: string, modified: string): DiffBlock[] {
 				blocks.push({
 					index,
 					type: "removed",
-					content: line,
+					content: line.content,
+					lineEnding: line.lineEnding,
 					oldLineNumber: oldLine++,
 				});
 				index++;
@@ -51,7 +55,8 @@ export function computeDiff(original: string, modified: string): DiffBlock[] {
 				blocks.push({
 					index,
 					type: "unchanged",
-					content: line,
+					content: line.content,
+					lineEnding: line.lineEnding,
 					oldLineNumber: oldLine++,
 					newLineNumber: newLine++,
 				});
@@ -61,6 +66,35 @@ export function computeDiff(original: string, modified: string): DiffBlock[] {
 	}
 
 	return blocks;
+}
+
+function splitLinesPreservingEndings(value: string): LineToken[] {
+	const lines: LineToken[] = [];
+	let start = 0;
+
+	while (start < value.length) {
+		let i = start;
+		while (i < value.length && value[i] !== "\n" && value[i] !== "\r") i++;
+
+		let lineEnding: LineToken["lineEnding"] = "";
+		if (i < value.length) {
+			if (value[i] === "\r" && value[i + 1] === "\n") {
+				lineEnding = "\r\n";
+				i += 2;
+			} else {
+				lineEnding = value[i] as "\n" | "\r";
+				i++;
+			}
+		}
+
+		lines.push({
+			content: value.slice(start, lineEnding ? i - lineEnding.length : i),
+			lineEnding,
+		});
+		start = i;
+	}
+
+	return lines;
 }
 
 /**
@@ -89,35 +123,30 @@ export function applyPartialDiff(
 	blocks: DiffBlock[],
 	acceptMap: Map<number, boolean>,
 ): string {
-	// Group blocks into hunks: a removed section followed by an added section
-	// forms a single hunk. For each hunk, apply accepted changes.
-	const _changes = Diff.diffLines(original, "");
-	// Actually, let's use a simpler approach: rebuild from blocks
-
-	const result: string[] = [];
+	let result = "";
 	for (const block of blocks) {
 		const accepted = acceptMap.get(block.index);
 		switch (block.type) {
 			case "unchanged":
-				result.push(block.content);
+				result += block.content + block.lineEnding;
 				break;
 			case "removed":
 				// If accepted → remove (skip). If rejected → keep.
 				if (accepted === true) {
 					// Remove: don't push
 				} else {
-					result.push(block.content);
+					result += block.content + block.lineEnding;
 				}
 				break;
 			case "added":
 				// If accepted → keep. If rejected → skip.
 				if (accepted !== false) {
-					result.push(block.content);
+					result += block.content + block.lineEnding;
 				}
 				break;
 		}
 	}
-	return result.join("\n") + "\n";
+	return result;
 }
 
 /**
